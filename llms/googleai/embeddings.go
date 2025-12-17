@@ -2,9 +2,13 @@ package googleai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
+	"cloud.google.com/go/aiplatform/apiv1/aiplatformpb"
 	"github.com/google/generative-ai-go/genai"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // CreateEmbedding creates embeddings from texts.
@@ -32,4 +36,50 @@ func (g *GoogleAI) CreateEmbedding(ctx context.Context, texts []string) ([][]flo
 	}
 
 	return results, nil
+}
+
+// CreateImageEmbedding creates embeddings from images.
+func (g *GoogleAI) CreateImageEmbedding(ctx context.Context, encodedImages string) ([]float32, error) {
+	// Currently, this is the only model that supports image embeddings.
+	model := "multimodalembedding@001"
+	endpoint := fmt.Sprintf("projects/%s/locations/%s/publishers/google/models/%s", g.opts.CloudProject, g.opts.CloudLocation, model)
+
+	// This is the input to the model's prediction call. For schema, see:
+	// https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/multimodal-embeddings-api#request_body
+	instance, err := structpb.NewValue(map[string]any{
+		"image": map[string]any{
+			"bytesBase64Encoded": encodedImages,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to construct request payload: %w", err)
+	}
+
+	req := &aiplatformpb.PredictRequest{
+		Endpoint: endpoint,
+		// The model supports only 1 instance per request.
+		Instances: []*structpb.Value{instance},
+	}
+
+	resp, err := g.predictionClient.Predict(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create embeddings for image: %w", err)
+	}
+
+	instanceEmbeddingsJson, err := protojson.Marshal(resp.GetPredictions()[0])
+	if err != nil {
+		return nil, fmt.Errorf("failed to convert protobuf value to JSON: %w", err)
+	}
+	// For response schema, see:
+	// https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/multimodal-embeddings-api#response-body
+	var instanceEmbeddings struct {
+		ImageEmbeddings []float32 `json:"imageEmbedding"`
+	}
+	if err := json.Unmarshal(instanceEmbeddingsJson, &instanceEmbeddings); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal JSON: %w", err)
+	}
+
+	imageEmbedding := instanceEmbeddings.ImageEmbeddings
+
+	return imageEmbedding, nil
 }

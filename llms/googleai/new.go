@@ -4,11 +4,14 @@ package googleai
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
+	aiplatform "cloud.google.com/go/aiplatform/apiv1"
 	"github.com/google/generative-ai-go/genai"
 	"github.com/tmc/langchaingo/callbacks"
 	"github.com/tmc/langchaingo/llms"
+	"google.golang.org/api/option"
 )
 
 // GoogleAI is a type that represents a Google AI API client.
@@ -17,6 +20,8 @@ type GoogleAI struct {
 	client           *genai.Client
 	opts             Options
 	model            string // Track current model for reasoning detection
+
+	predictionClient *aiplatform.PredictionClient
 }
 
 var (
@@ -42,7 +47,14 @@ func New(ctx context.Context, opts ...Option) (*GoogleAI, error) {
 		return gi, err
 	}
 
+	apiEndpoint := fmt.Sprintf("%s-aiplatform.googleapis.com:443", clientOptions.CloudLocation)
+	predictionClient, err := aiplatform.NewPredictionClient(ctx, option.WithEndpoint(apiEndpoint))
+	if err != nil {
+		return gi, fmt.Errorf("failed to construct API client: %w", err)
+	}
+
 	gi.client = client
+	gi.predictionClient = predictionClient
 	return gi, nil
 }
 
@@ -52,6 +64,9 @@ func New(ctx context.Context, opts ...Option) (*GoogleAI, error) {
 func (g *GoogleAI) Close() error {
 	if g.client != nil {
 		return g.client.Close()
+	}
+	if g.predictionClient != nil {
+		return g.predictionClient.Close()
 	}
 	return nil
 }
